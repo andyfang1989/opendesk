@@ -90,12 +90,29 @@ function makeSession(): SessionState {
 // One state object shared across the whole server process (single-user server)
 const globalState: SessionState = makeSession();
 
-async function getRemote(peerName: string, home?: string): Promise<RemoteComputer> {
-  if (globalState.remotes.has(peerName)) return globalState.remotes.get(peerName)!;
-  const { connect } = await import("./remote/client.js");
-  const remote = await connect(peerName, { home });
-  globalState.remotes.set(peerName, remote);
-  return remote;
+/** Replaceable hooks (tests swap the connector so no real peer is needed). */
+export const remoteHooks = {
+  async connect(peerName: string, home?: string): Promise<RemoteComputer> {
+    const { connect } = await import("./remote/client.js");
+    return connect(peerName, { home });
+  },
+};
+
+/** Handshakes in flight, so concurrent calls to one peer share a connection. */
+const connecting = new Map<string, Promise<RemoteComputer>>();
+
+function getRemote(peerName: string, home?: string): Promise<RemoteComputer> {
+  const open = globalState.remotes.get(peerName);
+  if (open) return Promise.resolve(open);
+  let pending = connecting.get(peerName);
+  if (!pending) {
+    pending = remoteHooks.connect(peerName, home);
+    connecting.set(peerName, pending);
+    pending
+      .then((remote) => { globalState.remotes.set(peerName, remote); })
+      .finally(() => { connecting.delete(peerName); });
+  }
+  return pending;
 }
 
 // ---------------------------------------------------------------------------
