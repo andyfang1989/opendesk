@@ -190,6 +190,34 @@ describe("peer connections", () => {
     const status = await callMcpTool("opendesk_status", {}, { home });
     expect(status.content[0].text).toContain("Connected: studio");
   });
+
+  it("a failed connection is a normal tool error, with no unhandled rejection, and the next call retries", async () => {
+    remoteHooks.connect = async () => {
+      opened++;
+      await new Promise((r) => setTimeout(r, 20));
+      throw new Error("unknown peer 'studio'");
+    };
+    // A dangling rejection on the connect promise would crash the process in
+    // production; catch any here so a regression fails the test instead.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const first = await callMcpTool("opendesk_capabilities", { peer: "studio" }, { home });
+      expect(first.isError).toBe(true);
+      expect(first.content[0].text).toContain("unknown peer");
+
+      // `connecting` must have been cleared, so this starts a fresh attempt.
+      const second = await callMcpTool("opendesk_capabilities", { peer: "studio" }, { home });
+      expect(second.isError).toBe(true);
+      expect(opened).toBe(2);
+
+      await new Promise((r) => setTimeout(r, 0)); // let any stray rejection surface
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -106,11 +106,23 @@ function getRemote(peerName: string, home?: string): Promise<RemoteComputer> {
   if (open) return Promise.resolve(open);
   let pending = connecting.get(peerName);
   if (!pending) {
-    pending = remoteHooks.connect(peerName, home);
+    // Do the bookkeeping inside the handshake promise, so there is exactly one
+    // promise to watch. A separate .then()/.finally() chain would be a second,
+    // unhandled consumer: on a failed connect it rejects with no catch, which
+    // Node treats as fatal and crashes the process even though the caller below
+    // handles its own copy of the error. The finally runs on success and
+    // failure alike, so `connecting` is always cleared and the next call retries
+    // a peer that was down.
+    pending = (async () => {
+      try {
+        const remote = await remoteHooks.connect(peerName, home);
+        globalState.remotes.set(peerName, remote);
+        return remote;
+      } finally {
+        connecting.delete(peerName);
+      }
+    })();
     connecting.set(peerName, pending);
-    pending
-      .then((remote) => { globalState.remotes.set(peerName, remote); })
-      .finally(() => { connecting.delete(peerName); });
   }
   return pending;
 }
