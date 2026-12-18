@@ -126,6 +126,20 @@ export function frameWhen(f: Frame): string {
   return fmtTs(f.ts);
 }
 
+/** Most frames one search or timeline call returns. */
+export const MAX_LIMIT = 200;
+
+/**
+ * `limit` as a whole number from 1 to MAX_LIMIT; `dflt` when it is missing
+ * or not a positive number.  Every query goes through this, so the tools,
+ * the CLI and SDK callers get the same bounds.
+ */
+export function clampLimit(limit: unknown, dflt: number): number {
+  const n = Number(limit);
+  if (limit === undefined || limit === null || !Number.isFinite(n) || n < 1) return dflt;
+  return Math.min(MAX_LIMIT, Math.floor(n));
+}
+
 interface DayCache {
   mtimeMs: number;
   size: number;
@@ -479,7 +493,8 @@ export class MemoryStore {
   }
 
   timeline(opts: QueryOpts & { newestFirst?: boolean } = {}): Frame[] {
-    const { start = 0, end = null, app = null, limit = 50, newestFirst = true } = opts;
+    const { start = 0, end = null, app = null, newestFirst = true } = opts;
+    const limit = clampLimit(opts.limit, 50);
     const out: Frame[] = [];
     const days = this.daysInRange(start, end);
     if (newestFirst) days.reverse();
@@ -561,7 +576,8 @@ export class MemoryStore {
   }
 
   private searchTerms(terms: string[], joiner: "AND" | "OR", opts: QueryOpts): Frame[] {
-    const { start = 0, end = null, app = null, limit = 20 } = opts;
+    const { start = 0, end = null, app = null } = opts;
+    const limit = clampLimit(opts.limit, 20);
     const needles = terms.map((t) => t.toLowerCase().replace(/\*$/, ""));
     let blind: string[][] | null = null; // per-term HMAC tokens, computed on first encrypted record
     const scored: Frame[] = [];

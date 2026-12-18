@@ -15,6 +15,8 @@
 import { Tool, ToolContext, ToolResult, checkPermission, type Attachment, type ToolAnnotations } from "./base.js";
 
 const MAX_TEXT_CHARS = 6000;
+/** Default number of moments for search / timeline (the store caps every query at 200). */
+const TOOL_LIMIT = 15;
 
 const TIME_PHRASES =
   "Time phrases for since/until: '2h', '3d', 'yesterday', 'tuesday', " +
@@ -62,14 +64,14 @@ export abstract class MemoryToolBase extends Tool {
   // -- search / show / timeline ------------------------------------------------
 
   protected async search(home: string | undefined, p: Params): Promise<ToolResult> {
-    const { MemoryStore } = await import("../memory/store.js");
+    const { MemoryStore, clampLimit } = await import("../memory/store.js");
     const { fmtRange, parseRange } = await import("../memory/timeparse.js");
     if (!p.query || !String(p.query).trim()) {
       throw new Error("query is required for action='search' (use action='timeline' to browse).");
     }
     const [start, end] = parseRange(p.since, p.until);
     const store = new MemoryStore(home);
-    const frames = store.search(String(p.query), { start, end, app: p.app ?? null, limit: limitOf(p) });
+    const frames = store.search(String(p.query), { start, end, app: p.app ?? null, limit: clampLimit(p.limit, TOOL_LIMIT) });
     const hint = await this.emptyHint(store, home);
     let header = `Screen memory search '${p.query}' — ${fmtRange(start, end)}`;
     if (p.app) header += ` — app~'${p.app}'`;
@@ -83,11 +85,11 @@ export abstract class MemoryToolBase extends Tool {
   }
 
   protected async timeline(home: string | undefined, p: Params): Promise<ToolResult> {
-    const { MemoryStore } = await import("../memory/store.js");
+    const { MemoryStore, clampLimit } = await import("../memory/store.js");
     const { fmtRange, parseRange } = await import("../memory/timeparse.js");
     const [start, end] = parseRange(p.since, p.until);
     const store = new MemoryStore(home);
-    const frames = store.timeline({ start, end, app: p.app ?? null, limit: limitOf(p) });
+    const frames = store.timeline({ start, end, app: p.app ?? null, limit: clampLimit(p.limit, TOOL_LIMIT) });
     const apps = store.apps({ start, end });
     const hint = await this.emptyHint(store, home);
     let header = `Screen memory timeline — ${fmtRange(start, end)}`;
@@ -283,12 +285,6 @@ interface Params {
   path?: string;
   format?: "json" | "csv" | "html";
   thumbnails?: boolean;
-}
-
-function limitOf(p: Params): number {
-  const n = Number(p.limit);
-  if (!Number.isFinite(n) || n < 1) return 15;
-  return Math.min(200, Math.floor(n));
 }
 
 function frameLine(f: import("../memory/store.js").Frame, snippet: boolean): string {

@@ -942,8 +942,8 @@ Screen memory (local, searchable history of what was on screen):
   memory status           Daemon state, storage usage, config
   memory pause [30m|2h]   Pause capture (optionally for a duration)
   memory resume           Resume capture
-  memory search <query>   Full-text search (--since, --until, --app, --limit)
-  memory timeline         List captured moments (--since, --until, --app)
+  memory search <query>   Full-text search (--since, --until, --app, --limit up to 200)
+  memory timeline         List captured moments (--since, --until, --app, --limit up to 200)
   memory show <id>        One moment's full text + thumbnail (--save out.jpg decrypts it)
   memory export           Decrypted export (--out DIR, --format json|csv|html, --since, --until,
                           --app, --query, --limit, --no-thumbnails)
