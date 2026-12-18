@@ -5,7 +5,7 @@ import path from "node:path";
 
 import {
   MemoryConfig, loadConfig, saveConfig, setPause, clearPause, isPaused, getPause,
-  parseDuration, writeDaemonState, daemonAlive,
+  parseDuration, writeDaemonState, daemonAlive, configPath,
 } from "../src/memory/config.js";
 import { parseWhen, parseRange } from "../src/memory/timeparse.js";
 import { MemoryStore, queryTerms, makeSnippet } from "../src/memory/store.js";
@@ -13,7 +13,7 @@ import { makeThumbnail, frameSignature, signatureDelta } from "../src/memory/ima
 import { ScreenMemoryRecorder } from "../src/memory/recorder.js";
 import { renderLaunchdPlist, renderSystemdUnit, renderSchtasksCommand, LAUNCHD_LABEL } from "../src/memory/service.js";
 import { parseCombo } from "../src/memory/hotkey.js";
-import { MemoryTool, MemoryManageTool } from "../src/tools/memory.js";
+import { MemoryTool, MemoryManageTool, CONFIG_LIMITS, configParamErrors } from "../src/tools/memory.js";
 import { createRegistry } from "../src/registry.js";
 import type { ToolContext } from "../src/tools/base.js";
 import { setKeyProviderResolver, StaticKeyProvider, ENV_KEYSTORE } from "../src/memory/crypto.js";
@@ -985,6 +985,39 @@ describe("MemoryManageTool privacy config", () => {
     const st = await new MemoryTool().execute(ctx(home), { action: "status" });
     expect(st.output).toContain("trigger:   interval");
     expect(st.output).toContain("encrypt:");
+  });
+});
+
+describe("MemoryManageTool config limits", () => {
+  it("refuses values outside the limits and leaves config.json untouched", async () => {
+    const manage = new MemoryManageTool();
+    await manage.execute(ctx(home), { action: "config", storageCapMb: 4096 });
+    const before = fs.readFileSync(configPath(home), "utf8");
+    for (const bad of [{ storageCapMb: 1 }, { retentionDays: 99999 }, { intervalSeconds: 1 }, { intervalSeconds: 86400 }]) {
+      const r = await manage.execute(ctx(home), { action: "config", ...bad });
+      expect(r.error, JSON.stringify(bad)).toBe(true);
+      expect(r.output).toContain("Config not changed");
+    }
+    expect(fs.readFileSync(configPath(home), "utf8")).toBe(before);
+  });
+
+  it("names every bad parameter at once", async () => {
+    const r = await new MemoryManageTool().execute(ctx(home), { action: "config", storageCapMb: 8, retentionDays: 5000 });
+    expect(r.error).toBe(true);
+    expect(r.output).toContain("storageCapMb must be between 16 and 1048576");
+    expect(r.output).toContain("retentionDays must be between 1 and 3650");
+  });
+
+  it("accepts values inside the limits", async () => {
+    const r = await new MemoryManageTool().execute(ctx(home), { action: "config", intervalSeconds: 60, storageCapMb: 4096, retentionDays: 14 });
+    expect(r.error).toBe(false);
+    const cfg = loadConfig(home);
+    expect([cfg.interval_seconds, cfg.storage_cap_mb, cfg.retention_days]).toEqual([60, 4096, 14]);
+  });
+
+  it("configParamErrors ignores parameters that are not being changed", () => {
+    expect(configParamErrors({ action: "config", trigger: "interval" })).toEqual([]);
+    expect(Object.keys(CONFIG_LIMITS)).toEqual(["intervalSeconds", "storageCapMb", "retentionDays"]);
   });
 });
 
