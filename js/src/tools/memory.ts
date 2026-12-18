@@ -199,6 +199,8 @@ export abstract class MemoryToolBase extends Tool {
 
   protected async configure(home: string | undefined, p: Params): Promise<ToolResult> {
     const { loadConfig, saveConfig } = await import("../memory/config.js");
+    const problems = configParamErrors(p as Record<string, unknown>);
+    if (problems.length) throw new Error(`Config not changed: ${problems.join("; ")}.`);
     const cfg = loadConfig(home);
     const changed: string[] = [];
     if (p.intervalSeconds !== undefined) { cfg.interval_seconds = Number(p.intervalSeconds); changed.push(`interval_seconds=${cfg.interval_seconds}`); }
@@ -283,6 +285,29 @@ interface Params {
   path?: string;
   format?: "json" | "csv" | "html";
   thumbnails?: boolean;
+}
+
+/**
+ * Accepted ranges for the numeric `config` parameters.  The daemon acts on
+ * these: a 1 MB storage cap deletes all but one frame at the next
+ * housekeeping pass, and a 0.5 s interval captures every second.
+ */
+export const CONFIG_LIMITS = {
+  intervalSeconds: { min: 5, max: 3600 },
+  storageCapMb: { min: 16, max: 1_048_576 },
+  retentionDays: { min: 1, max: 3650 },
+} as const;
+
+/** One message per numeric config parameter outside CONFIG_LIMITS ([] when all are fine). */
+export function configParamErrors(p: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  for (const [key, { min, max }] of Object.entries(CONFIG_LIMITS)) {
+    const raw = p[key];
+    if (!raw) continue; // not being changed
+    const n = Number(raw);
+    if (n < min || n > max) errors.push(`${key} must be between ${min} and ${max} (got ${JSON.stringify(raw)})`);
+  }
+  return errors;
 }
 
 function limitOf(p: Params): number {
@@ -378,7 +403,8 @@ export class MemoryManageTool extends MemoryToolBase {
     "Actions:\n" +
     "  pause / resume — stop or restart capture (pause accepts duration='1h').\n" +
     "  deny     — manage the per-app deny list (denyAdd / denyRemove); with neither, lists it.\n" +
-    "  config   — change intervalSeconds, storageCapMb, retentionDays, trigger (events|interval), redact, encryptText, encryptThumbnails; with none, shows the config.\n" +
+    "  config   — change intervalSeconds, storageCapMb, retentionDays, trigger (events|interval), redact, encryptText, encryptThumbnails; with none, shows the config. " +
+    "Values outside the ranges in the schema are refused and nothing is saved.\n" +
     "  delete   — remove stored moments for a time range and/or app. Dry run unless confirm=true.\n" +
     "  export   — write moments (decrypted text + thumbnails) to a folder as json, csv or html; filter with " +
     "since/until/app/query. Only when the user asks for an export: the files contain their screen history in plain form.\n\n" +
@@ -396,9 +422,9 @@ export class MemoryManageTool extends MemoryToolBase {
       duration: { type: "string", description: "For action=pause: how long ('30m', '2h'). Omit to pause until resumed." },
       denyAdd: { type: "string", description: "For action=deny: app name / title substring to add." },
       denyRemove: { type: "string", description: "For action=deny: entry to remove." },
-      intervalSeconds: { type: "number", minimum: 5, description: "For action=config: seconds between captures." },
-      storageCapMb: { type: "integer", minimum: 16, description: "For action=config: storage ceiling in MB." },
-      retentionDays: { type: "integer", minimum: 1, description: "For action=config: delete frames older than this." },
+      intervalSeconds: { type: "number", minimum: 5, maximum: 3600, description: "For action=config: seconds between captures (5–3600)." },
+      storageCapMb: { type: "integer", minimum: 16, maximum: 1048576, description: "For action=config: storage ceiling in MB (16–1048576)." },
+      retentionDays: { type: "integer", minimum: 1, maximum: 3650, description: "For action=config: delete frames older than this many days (1–3650)." },
       trigger: { type: "string", enum: ["events", "interval"], description: "For action=config: capture on app/window changes ('events') or on a fixed timer ('interval')." },
       redact: { type: "boolean", description: "For action=config: scrub secrets from text before storing." },
       encryptText: { type: "boolean", description: "For action=config: store frame text encrypted (exact-word search only)." },
