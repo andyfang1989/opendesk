@@ -9,8 +9,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import {
   callMcpTool, createMcpHttpHandler, createMcpServer, isLoopback, listMcpTools,
-  PEER_FIELD_DESCRIPTION, resolveMcpToken, runMcpHttp, SERVER_INSTRUCTIONS,
+  PEER_FIELD_DESCRIPTION, remoteHooks, resolveMcpToken, runMcpHttp, SERVER_INSTRUCTIONS,
 } from "../src/mcp.js";
+import type { RemoteComputer } from "../src/computer/remote.js";
 import { createRegistry, ToolRegistry } from "../src/registry.js";
 import { displayTitle, Tool, toolAnnotations, type ToolContext, type ToolResult } from "../src/tools/base.js";
 
@@ -140,6 +141,82 @@ describe("isError", () => {
     const missing = await callMcpTool("opendesk_use", {}, { registry: reg });
     expect(missing.isError).toBe(true);
     expect((await callMcpTool("opendesk_status", {}, { registry: reg })).isError).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("peer connections", () => {
+  const realConnect = remoteHooks.connect;
+  let opened: number;
+
+  function fakeRemote(): RemoteComputer {
+    return {
+      capabilities: () => ({ backend: "fake" }),
+      close: async () => {},
+    } as unknown as RemoteComputer;
+  }
+
+  beforeEach(() => {
+    opened = 0;
+    remoteHooks.connect = async () => {
+      opened++;
+      await new Promise((r) => setTimeout(r, 20)); // the handshake takes a moment
+      return fakeRemote();
+    };
+  });
+  afterEach(async () => {
+    await callMcpTool("opendesk_disconnect", { peer: "studio" }, { home });
+    remoteHooks.connect = realConnect;
+  });
+
+  it("concurrent calls to one peer share a single connection", async () => {
+    const results = await Promise.all([
+      callMcpTool("opendesk_capabilities", { peer: "studio" }, { home }),
+      callMcpTool("opendesk_capabilities", { peer: "studio" }, { home }),
+      callMcpTool("opendesk_capabilities", { peer: "studio" }, { home }),
+    ]);
+    for (const r of results) {
+      expect(r.isError).toBe(false);
+      expect(r.content[0].text).toContain("fake");
+    }
+    expect(opened).toBe(1);
+  });
+
+  it("later calls reuse the open connection", async () => {
+    await callMcpTool("opendesk_capabilities", { peer: "studio" }, { home });
+    await callMcpTool("opendesk_capabilities", { peer: "studio" }, { home });
+    expect(opened).toBe(1);
+    const status = await callMcpTool("opendesk_status", {}, { home });
+    expect(status.content[0].text).toContain("Connected: studio");
+  });
+
+  it("a failed connection is a normal tool error, with no unhandled rejection, and the next call retries", async () => {
+    remoteHooks.connect = async () => {
+      opened++;
+      await new Promise((r) => setTimeout(r, 20));
+      throw new Error("unknown peer 'studio'");
+    };
+    // A dangling rejection on the connect promise would crash the process in
+    // production; catch any here so a regression fails the test instead.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const first = await callMcpTool("opendesk_capabilities", { peer: "studio" }, { home });
+      expect(first.isError).toBe(true);
+      expect(first.content[0].text).toContain("unknown peer");
+
+      // `connecting` must have been cleared, so this starts a fresh attempt.
+      const second = await callMcpTool("opendesk_capabilities", { peer: "studio" }, { home });
+      expect(second.isError).toBe(true);
+      expect(opened).toBe(2);
+
+      await new Promise((r) => setTimeout(r, 0)); // let any stray rejection surface
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
 
