@@ -130,8 +130,30 @@ export function defaultPolicy(): PolicyConfig {
   return { preset: "standard", rules: [] };
 }
 
+/**
+ * Parsed policy per file.  The guard loads the policy on every tool call,
+ * and a screenshot / click loop makes dozens of calls a minute; the file
+ * only changes through savePolicy(), which drops the entry.  control.json
+ * (the kill switch) is not cached: checkControl() reads it on every call.
+ */
+const policyCache = new Map<string, PolicyConfig>();
+
 export function loadPolicy(home?: string): PolicyConfig {
-  const data = readJson(policyPath(home));
+  const file = policyPath(home);
+  const cached = policyCache.get(file);
+  if (cached) return cached;
+  const cfg = readPolicyFile(file);
+  policyCache.set(file, cfg);
+  return cfg;
+}
+
+/** Forget every cached policy (tests, or after editing policy.json by hand). */
+export function clearPolicyCache(): void {
+  policyCache.clear();
+}
+
+function readPolicyFile(file: string): PolicyConfig {
+  const data = readJson(file);
   if (!data) return defaultPolicy();
   const preset = String(data["preset"] ?? "standard").toLowerCase();
   const rules = Array.isArray(data["rules"])
@@ -147,6 +169,7 @@ export function loadPolicy(home?: string): PolicyConfig {
 export function savePolicy(cfg: PolicyConfig, home?: string): string {
   const p = policyPath(home);
   writeJson(p, cfg);
+  policyCache.delete(p);
   return p;
 }
 

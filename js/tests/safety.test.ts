@@ -13,7 +13,7 @@ import { ToolRegistry } from "../src/registry.js";
 import { getSandbox } from "../src/computer/sandbox.js";
 import { ToolDispatcher } from "../src/computer/dispatcher.js";
 import { AuditLog } from "../src/remote/audit.js";
-import { classify, decide, loadPolicy, savePolicy, validateRule, PolicyConfig } from "../src/safety/policy.js";
+import { classify, clearPolicyCache, decide, loadPolicy, savePolicy, validateRule, PolicyConfig } from "../src/safety/policy.js";
 import { checkControl, readControl, setMode } from "../src/safety/control.js";
 import { hooks, requestApproval, makeMcpElicitationApprover, nativeDialogArgv, parseNativeResult, ApprovalRequest } from "../src/safety/approval.js";
 import { scan, wrap, untrustedSource, taint, taintState, resetTaint } from "../src/safety/injection.js";
@@ -373,6 +373,51 @@ describe("secrets", () => {
     expect(r3.error).toBe(false);
     const r4 = await runTool(kb, ctx(), { action: "type", text: "{{secret:missing}}" });
     expect(r4.output).toContain("secrets set missing");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Guard wiring
+// ---------------------------------------------------------------------------
+
+describe("policy cache", () => {
+  afterEach(() => clearPolicyCache());
+
+  it("parses policy.json once until savePolicy changes it", () => {
+    savePolicy({ preset: "strict", rules: [] }, home);
+    const first = loadPolicy(home);
+    expect(first.preset).toBe("strict");
+    expect(loadPolicy(home)).toBe(first); // same object: the file was not read again
+    savePolicy({ ...first, preset: "relaxed" }, home);
+    expect(loadPolicy(home).preset).toBe("relaxed");
+  });
+
+  it("keeps one entry per home", () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "opendesk-safety-other-"));
+    try {
+      savePolicy({ preset: "strict", rules: [] }, home);
+      savePolicy({ preset: "relaxed", rules: [] }, other);
+      expect(loadPolicy(home).preset).toBe("strict");
+      expect(loadPolicy(other).preset).toBe("relaxed");
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("a rule added through the CLI applies to the next call", async () => {
+    const t = new FakeTool("script");
+    expect((await runTool(t, ctx(), { action: "list" })).error).toBe(false);
+    await runSafetyCommand("policy", ["add-rule", "--tool", "script", "--decision", "block", "--reason", "locked", "--home", home], io());
+    expect((await runTool(t, ctx(), { action: "list" })).output).toContain("locked");
+  });
+
+  it("the kill switch is still read on every call", async () => {
+    const t = new FakeTool("screenshot");
+    expect((await runTool(t, ctx(), {})).error).toBe(false);
+    setMode("stopped", home);
+    expect((await runTool(t, ctx(), {})).output).toContain("kill switch");
+    setMode("running", home);
+    expect((await runTool(t, ctx(), {})).error).toBe(false);
   });
 });
 
