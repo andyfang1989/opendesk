@@ -8,7 +8,7 @@ import {
   parseDuration, writeDaemonState, daemonAlive,
 } from "../src/memory/config.js";
 import { parseWhen, parseRange } from "../src/memory/timeparse.js";
-import { MemoryStore, queryTerms, makeSnippet } from "../src/memory/store.js";
+import { MemoryStore, queryTerms, makeSnippet, clampLimit, MAX_LIMIT } from "../src/memory/store.js";
 import { makeThumbnail, frameSignature, signatureDelta } from "../src/memory/image.js";
 import { ScreenMemoryRecorder } from "../src/memory/recorder.js";
 import { renderLaunchdPlist, renderSystemdUnit, renderSchtasksCommand, LAUNCHD_LABEL } from "../src/memory/service.js";
@@ -985,6 +985,38 @@ describe("MemoryManageTool privacy config", () => {
     const st = await new MemoryTool().execute(ctx(home), { action: "status" });
     expect(st.output).toContain("trigger:   interval");
     expect(st.output).toContain("encrypt:");
+  });
+});
+
+describe("query limits", () => {
+  it("clampLimit falls back to the default and caps at MAX_LIMIT", () => {
+    expect(MAX_LIMIT).toBe(200);
+    expect(clampLimit(undefined, 15)).toBe(15);
+    expect(clampLimit(null, 15)).toBe(15);
+    expect(clampLimit(0, 15)).toBe(15);
+    expect(clampLimit(-3, 15)).toBe(15);
+    expect(clampLimit("abc", 15)).toBe(15);
+    expect(clampLimit(7.9, 15)).toBe(7);
+    expect(clampLimit("40", 15)).toBe(40);
+    expect(clampLimit(5000, 15)).toBe(200);
+  });
+
+  it("the store caps search and timeline for every caller", () => {
+    const s = new MemoryStore(home);
+    for (let i = 0; i < 250; i++) s.add({ ts: ts(0, 0) + i * 60, app: "Terminal", title: "zsh", text: `build log line ${i}` });
+    expect(s.timeline({ limit: 1000 })).toHaveLength(200);
+    expect(s.timeline({})).toHaveLength(50);
+    expect(s.search("build", { limit: 1000 })).toHaveLength(200);
+    expect(s.search("build", {})).toHaveLength(20);
+    expect(s.timeline({ limit: 5 })[0].text).toBe("build log line 249");
+  });
+
+  it("the memory tool keeps its default of 15", async () => {
+    const s = new MemoryStore(home);
+    for (let i = 0; i < 30; i++) s.add({ ts: ts(0, 0) + i * 60, app: "Terminal", title: "zsh", text: `line ${i}` });
+    const tool = new MemoryTool();
+    expect((await tool.execute(ctx(home), { action: "timeline" })).metadata["count"]).toBe(15);
+    expect((await tool.execute(ctx(home), { action: "timeline", limit: 25 })).metadata["count"]).toBe(25);
   });
 });
 
